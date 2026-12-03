@@ -1939,7 +1939,7 @@ fun FileListItem(
             },
             onQuickInfo = { showQuickInfo = true },
             onOpenFullDetails = {
-                navController.navigate("file_detail/$resolvedAcc/${file.effectiveId}")
+                navController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", resolvedAcc, file.effectiveId))
             },
             onDelete = { showDeleteDialog = true }
         )

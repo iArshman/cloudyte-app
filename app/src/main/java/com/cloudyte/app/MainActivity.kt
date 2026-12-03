@@ -34,12 +34,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import java.io.File
+import java.util.UUID
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -123,12 +124,16 @@ class MainActivity : ComponentActivity() {
             }
 
             val lifecycleOwner = LocalLifecycleOwner.current
-            var lastBackgroundMs by remember { mutableLongStateOf(0L) }
-            var isLocked by remember { mutableStateOf(initialPrefs.appLockEnabled) }
+            var lastBackgroundMs by rememberSaveable { mutableLongStateOf(0L) }
+            var hasInitializedLock by rememberSaveable { mutableStateOf(false) }
+            var isLocked by rememberSaveable { mutableStateOf(false) }
 
             LaunchedEffect(startupReady, initialPrefs.appLockEnabled) {
-                if (startupReady && initialPrefs.appLockEnabled && lastBackgroundMs == 0L) {
-                    isLocked = true
+                if (startupReady && !hasInitializedLock) {
+                    hasInitializedLock = true
+                    if (initialPrefs.appLockEnabled) {
+                        isLocked = true
+                    }
                 }
             }
 
@@ -196,7 +201,13 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (isLocked && prefs.appLockEnabled) {
+                    if (!startupReady) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                        )
+                    } else if (isLocked && prefs.appLockEnabled) {
                         AppLockScreen(
                             onUnlockRequest = {
                                 val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
@@ -296,6 +307,7 @@ class MainActivity : ComponentActivity() {
 
             var queuedCount = 0
             withContext(Dispatchers.IO) {
+                val shareStageDir = File(cacheDir, "share_upload_staging").apply { mkdirs() }
                 for (uri in uris) {
                     var name = "shared_${System.currentTimeMillis()}"
                     var size = 0L
@@ -320,17 +332,42 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     val mimeType = runCatching { contentResolver.getType(uri) }.getOrNull()
+                    // Stage transient content:// share URIs into app-private cache so background
+                    // WorkManager uploads do not fail with SecurityException once Activity grants expire.
+                    var effectiveLocalUri = uri.toString()
+                    var effectiveSize = size
+                    if (uri.scheme == "content") {
+                        val safeBaseName = name
+                            .replace(Regex("""[/\\:*?"<>|\u0000-\u001F]"""), "_")
+                            .replace("..", "_")
+                            .take(100)
+                            .ifBlank { "shared_file" }
+                        val stagedFile = File(shareStageDir, "share_${UUID.randomUUID()}_$safeBaseName")
+                        val stagedOk = runCatching {
+                            contentResolver.openInputStream(uri)?.use { input ->
+                                stagedFile.outputStream().use { output ->
+                                    input.copyTo(output, bufferSize = 64 * 1024)
+                                }
+                            } != null && stagedFile.isFile
+                        }.getOrDefault(false)
+                        if (stagedOk) {
+                            effectiveLocalUri = Uri.fromFile(stagedFile).toString()
+                            effectiveSize = stagedFile.length().coerceAtLeast(0L)
+                        } else {
+                            runCatching { stagedFile.delete() }
+                        }
+                    }
                     val transferId = app.container.transferRepository.enqueueTransfer(
                         accountId = targetAccId,
                         fileName = name,
-                        localPath = uri.toString(),
+                        localPath = effectiveLocalUri,
                         remotePath = null,
                         direction = TransferDirection.UPLOAD,
-                        totalBytes = size,
+                        totalBytes = effectiveSize,
                         isEncrypted = encryptUploads,
                         originalName = if (encryptUploads) name else null,
                         originalMimeType = if (encryptUploads) mimeType else null,
-                        originalSize = if (encryptUploads) size else null
+                        originalSize = if (encryptUploads) effectiveSize else null
                     )
                     app.container.transferCoordinator.dispatch(TransferCommand.Start(transferId))
                     queuedCount++

@@ -55,11 +55,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -93,12 +93,12 @@ fun FileDetailScreen(
     viewModel: FileDetailViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val prefsState by com.cloudyte.app.data.UserPreferences.observe(context).collectAsState(initial = com.cloudyte.app.data.UserPreferencesState())
-    val file by viewModel.file.collectAsState()
-    val shareUrl by viewModel.shareUrl.collectAsState()
-    val shareError by viewModel.shareError.collectAsState()
-    val isDeleting by viewModel.isDeleting.collectAsState()
-    val isProcessingCryptoAction by viewModel.isProcessingCryptoAction.collectAsState()
+    val prefsState by com.cloudyte.app.data.UserPreferences.observe(context).collectAsStateWithLifecycle(initialValue = com.cloudyte.app.data.UserPreferencesState())
+    val file by viewModel.file.collectAsStateWithLifecycle()
+    val shareUrl by viewModel.shareUrl.collectAsStateWithLifecycle()
+    val shareError by viewModel.shareError.collectAsStateWithLifecycle()
+    val isDeleting by viewModel.isDeleting.collectAsStateWithLifecycle()
+    val isProcessingCryptoAction by viewModel.isProcessingCryptoAction.collectAsStateWithLifecycle()
     var showRenameDialog by remember { mutableStateOf(false) }
     var newFileName by remember { mutableStateOf("") }
     var showDeleteConfirm by remember { mutableStateOf(false) }

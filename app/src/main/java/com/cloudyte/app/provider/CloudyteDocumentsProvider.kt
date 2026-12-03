@@ -77,6 +77,7 @@ class CloudyteDocumentsProvider : DocumentsProvider() {
         val db = database()
 
         val accounts = runBlocking(Dispatchers.IO) {
+            ApiClient.awaitInitialized()
             val cached = db.accountDao().getAllAccounts()
             if (cached.isNotEmpty()) {
                 cached
@@ -167,6 +168,7 @@ class CloudyteDocumentsProvider : DocumentsProvider() {
         val folderKey = if (parsed.itemId.isBlank()) ROOT_FOLDER_ID else parsed.itemId
 
         runBlocking(Dispatchers.IO) {
+            ApiClient.awaitInitialized()
             if (!ApiClient.getToken().isNullOrBlank()) {
                 withTimeoutOrNull(4_500L) {
                     runCatching { repo.refresh(parsed.accountId, folderKey, force = false) }
@@ -196,6 +198,7 @@ class CloudyteDocumentsProvider : DocumentsProvider() {
         val repo = cloudFileRepository()
 
         runBlocking(Dispatchers.IO) {
+            ApiClient.awaitInitialized()
             val localMatches = runCatching { repo.searchFiles(accountId, trimmedQuery) }
                 .getOrDefault(emptyList())
                 .map { LocalCloudFile.fromCloudFile(it, accountId, ROOT_FOLDER_ID) }
@@ -329,7 +332,15 @@ class CloudyteDocumentsProvider : DocumentsProvider() {
             } ?: throw FileNotFoundException("Target document not found: $documentId")
 
             val stagingDir = File(ctx.cacheDir, "saf_upload_staging").apply { mkdirs() }
-            val stagingFile = File(stagingDir, "saf_${UUID.randomUUID()}_${localRow.name}")
+            val safeFileName = localRow.name
+                .replace(Regex("""[/\\:*?"<>|\u0000-\u001F]"""), "_")
+                .replace("..", "_")
+                .take(100)
+                .ifBlank { "document" }
+            val stagingFile = File(stagingDir, "saf_${UUID.randomUUID()}_$safeFileName")
+            if (!stagingFile.canonicalPath.startsWith(stagingDir.canonicalPath + File.separator)) {
+                throw SecurityException("Invalid staging target path")
+            }
             if (!stagingFile.exists()) stagingFile.createNewFile()
 
             val pfdMode = ParcelFileDescriptor.parseMode(mode)
@@ -392,6 +403,7 @@ class CloudyteDocumentsProvider : DocumentsProvider() {
             return ParcelFileDescriptor.open(readableFile, ParcelFileDescriptor.MODE_READ_ONLY)
         }
 
+        runBlocking(Dispatchers.IO) { ApiClient.awaitInitialized() }
         // Stream directly over a reliable pipe from Cloudyte API
         val pipe = ParcelFileDescriptor.createReliablePipe()
         val readEnd = pipe[0]
@@ -447,17 +459,62 @@ class CloudyteDocumentsProvider : DocumentsProvider() {
         val parsed = parseDocumentId(documentId)
             ?: throw FileNotFoundException("Invalid documentId: $documentId")
         val db = database()
-        val thumb = runBlocking(Dispatchers.IO) {
-            db.thumbnailDao().getForAccount(parsed.accountId)
+        val (thumb, localRow) = runBlocking(Dispatchers.IO) {
+            ApiClient.awaitInitialized()
+            val t = db.thumbnailDao().getForAccount(parsed.accountId)
                 .firstOrNull { it.remoteId == parsed.itemId }
+            val row = findLocalFile(db, parsed.accountId, parsed.itemId)
+            t to row
         }
         val thumbFile = thumb?.path?.takeIf { it.isNotBlank() }?.let(::File)
         if (thumbFile != null && thumbFile.isFile && thumbFile.length() > 0L) {
             val pfd = ParcelFileDescriptor.open(thumbFile, ParcelFileDescriptor.MODE_READ_ONLY)
             return AssetFileDescriptor(pfd, 0L, thumbFile.length())
         }
-        val pfd = openDocument(documentId, "r", signal)
-        return AssetFileDescriptor(pfd, 0L, AssetFileDescriptor.UNKNOWN_LENGTH)
+        val cloudFile = localRow?.toCloudFile()
+        if (cloudFile == null || cloudFile.isEncrypted || (!cloudFile.isImage && !cloudFile.isVideo)) {
+            throw FileNotFoundException("Thumbnail not available for $documentId")
+        }
+        val targetSize = maxOf(sizeHint?.x ?: 256, sizeHint?.y ?: 256).coerceIn(64, 512)
+        val thumbUrl = ApiClient.getThumbUrl(parsed.accountId, parsed.itemId, size = targetSize)
+        val pipe = ParcelFileDescriptor.createReliablePipe()
+        val readEnd = pipe[0]
+        val writeEnd = pipe[1]
+        val call = ApiClient.okHttpClient.newCall(Request.Builder().url(thumbUrl).get().build())
+        signal?.setOnCancelListener { call.cancel() }
+        ioScope.launch {
+            try {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) {
+                        writeEnd.closeWithError("Thumbnail HTTP ${response.code}")
+                        return@use
+                    }
+                    val body = response.body ?: run {
+                        writeEnd.closeWithError("Empty thumbnail body")
+                        return@use
+                    }
+                    ParcelFileDescriptor.AutoCloseOutputStream(writeEnd).use { output ->
+                        body.byteStream().use { input ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                if (signal?.isCanceled == true) {
+                                    throw IOException("Thumbnail read cancelled")
+                                }
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                            }
+                            output.flush()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                runCatching { writeEnd.closeWithError(e.message ?: "Thumbnail interrupted") }
+            } finally {
+                runCatching { writeEnd.close() }
+            }
+        }
+        return AssetFileDescriptor(readEnd, 0L, AssetFileDescriptor.UNKNOWN_LENGTH)
     }
 
     private suspend fun findLocalFile(

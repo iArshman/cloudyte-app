@@ -1788,7 +1788,7 @@ fun FilesScreen(
             },
             onQuickInfo = { fileForQuickInfo = sheetFile },
             onOpenFullDetails = {
-                rootNavController.navigate("file_detail/$resolvedSheetAcc/${sheetFile.effectiveId}")
+                rootNavController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", resolvedSheetAcc, sheetFile.effectiveId))
             },
             onDownloadFolder = if (sheetFile.isFolderItem && resolvedSheetAcc.isNotBlank() && resolvedSheetAcc != "all" && resolvedSheetAcc != "root") {
                 { folderForDownload = resolvedSheetAcc to sheetFile }
@@ -3815,7 +3815,7 @@ fun FolderGridItem(
                                 leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = {
                                     showMenu = false
-                                    navController.navigate("file_detail/$accountId/${folder.effectiveId}")
+                                    navController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", accountId, folder.effectiveId))
                                 }
                             )
                             DropdownMenuItem(
@@ -4060,7 +4060,7 @@ fun FileGridItem(
                                 leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = {
                                     showMenu = false
-                                    navController.navigate("file_detail/$accountId/${file.effectiveId}")
+                                    navController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", accountId, file.effectiveId))
                                 }
                             )
                             DropdownMenuItem(
@@ -4342,7 +4342,7 @@ fun FileRow(
                         leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                         onClick = {
                             showMenu = false
-                            navController.navigate("file_detail/$accountId/${file.effectiveId}")
+                            navController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", accountId, file.effectiveId))
                         }
                     )
                     DropdownMenuItem(

@@ -836,7 +836,8 @@ class ResumableTransferTest {
             sessionId: String,
             contentRange: String,
             chunkOffset: Long,
-            chunk: RequestBody
+            chunk: RequestBody,
+            chunkSha256: String?
         ): Response<UploadChunkResponse> = uploadChunk(
             sessionId = sessionId,
             contentRange = contentRange,
@@ -906,5 +907,39 @@ class ResumableTransferTest {
             Response.success(com.cloudyte.app.api.TransferActionResponse(success = true))
         override suspend fun getShares(): List<com.cloudyte.app.api.ActiveShareDto> = emptyList()
         override suspend fun revokeShare(shareId: String): Response<Unit> = Response.success(Unit)
+        override suspend fun getHealth(): Response<com.cloudyte.app.api.HealthResponse> = Response.success(com.cloudyte.app.api.HealthResponse())
+        override suspend fun getReadiness(): Response<com.cloudyte.app.api.ReadyResponse> = Response.success(com.cloudyte.app.api.ReadyResponse())
+        override suspend fun headDownloadFile(accountId: String, fileId: String): Response<Void> = Response.success(null)
+        override suspend fun getTokens(): Response<List<com.cloudyte.app.api.PersonalAccessTokenDto>> = Response.success(emptyList())
+        override suspend fun createToken(request: com.cloudyte.app.api.CreateTokenRequest): Response<com.cloudyte.app.api.CreateTokenResponse> =
+            Response.success(com.cloudyte.app.api.CreateTokenResponse())
+        override suspend fun revokeToken(tokenId: String): Response<com.cloudyte.app.api.RevokeTokenResponse> =
+            Response.success(com.cloudyte.app.api.RevokeTokenResponse(success = true, revokedTokenId = tokenId))
+        override suspend fun createDownloadTicket(request: com.cloudyte.app.api.DownloadTicketRequest): Response<com.cloudyte.app.api.DownloadTicketResponse> =
+            Response.success(com.cloudyte.app.api.DownloadTicketResponse(ticket = "dlt_mock", downloadUrl = "https://example.com/api/download/ticket/dlt_mock"))
+        override suspend fun revokeDownloadTicket(ticket: String): Response<com.cloudyte.app.api.RevokeDownloadTicketResponse> =
+            Response.success(com.cloudyte.app.api.RevokeDownloadTicketResponse(success = true, revokedTicket = ticket))
+        override suspend fun downloadByTicket(ticket: String, range: String?): Response<ResponseBody> =
+            Response.success("".toResponseBody("application/octet-stream".toMediaType()))
+        override suspend fun headDownloadByTicket(ticket: String): Response<Void> = Response.success(null)
+        override suspend fun getJobsHealth(): Response<com.cloudyte.app.api.JobQueueHealthResponse> =
+            Response.success(com.cloudyte.app.api.JobQueueHealthResponse(ok = true))
+        override suspend fun getAdminStats(): Response<com.cloudyte.app.api.AdminStatsResponse> =
+            Response.success(com.cloudyte.app.api.AdminStatsResponse())
+        override suspend fun getAdminUsers(): Response<List<com.cloudyte.app.api.AdminUserDto>> =
+            Response.success(emptyList())
+        override suspend fun getAdminUserDetails(id: String): Response<com.cloudyte.app.api.AdminUserDetailResponse> =
+            Response.success(com.cloudyte.app.api.AdminUserDetailResponse(id = id))
+        override suspend fun toggleAdminUser(id: String): Response<com.cloudyte.app.api.AdminToggleUserResponse> =
+            Response.success(com.cloudyte.app.api.AdminToggleUserResponse(success = true, isActive = true))
+        override suspend fun deleteAdminUser(id: String): Response<Unit> = Response.success(Unit)
+        override suspend fun getAdminSettings(): Response<com.cloudyte.app.api.AdminGlobalSettingsResponse> =
+            Response.success(com.cloudyte.app.api.AdminGlobalSettingsResponse())
+        override suspend fun updateAdminSetting(request: com.cloudyte.app.api.UpdateAdminSettingRequest): Response<Unit> =
+            Response.success(Unit)
+        override suspend fun getAdminMetrics(): Response<com.cloudyte.app.api.AdminMetricsResponse> =
+            Response.success(com.cloudyte.app.api.AdminMetricsResponse())
+        override suspend fun getAdminAuditLogs(userId: String?, action: String?, limit: Int?): Response<List<com.cloudyte.app.api.AuditLogDto>> =
+            Response.success(emptyList())
     }
 }

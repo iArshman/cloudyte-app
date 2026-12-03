@@ -1,5 +1,6 @@
 package com.cloudyte.app.ui
 
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +21,13 @@ import com.cloudyte.app.features.player.VideoPlayerScreen as FeatureVideoPlayerS
 import com.cloudyte.app.ui.navigation.NavigationTransitions
 import com.cloudyte.app.ui.navigation.navigateOnce
 import com.cloudyte.app.ui.screens.*
+import kotlinx.coroutines.Dispatchers
+
+fun buildFileRoute(routePrefix: String, accountId: String, fileId: String): String {
+    val safeAccount = Uri.encode(accountId.ifBlank { "all" })
+    val safeFileId = Uri.encode(fileId)
+    return "$routePrefix/$safeAccount/$safeFileId"
+}
 
 fun openFileInViewer(
     file: CloudFile,
@@ -33,27 +41,33 @@ fun openFileInViewer(
         file.effectiveAccountId.isNotBlank() -> file.effectiveAccountId
         accountId.isNotBlank() && accountId != "all" && accountId != "root" -> accountId
         else -> {
-            val db = com.cloudyte.app.db.AppDatabase.getInstance()
-            runCatching {
-                kotlinx.coroutines.runBlocking {
-                    db?.cloudFileDao()?.getFileById(fid)?.accountId
-                        ?: db?.accountDao()?.getAllAccounts()?.firstOrNull()?.id
-                }
-            }.getOrNull()?.takeIf { it.isNotBlank() && it != "all" && it != "root" } ?: accountId
+            val cachedAccount = FileRepository.getFile(fid)?.effectiveAccountId
+                ?.takeIf { it.isNotBlank() && it != "all" && it != "root" }
+            cachedAccount ?: run {
+                val db = com.cloudyte.app.db.AppDatabase.getInstance()
+                runCatching {
+                    kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                        db?.cloudFileDao()?.getFileById(fid)?.accountId
+                            ?: db?.accountDao()?.getAllAccounts()?.firstOrNull()?.id
+                    }
+                }.getOrNull()?.takeIf { it.isNotBlank() && it != "all" && it != "root" }
+                    ?: accountId.ifBlank { "all" }
+            }
         }
     }
     if (currentList != null && currentList.isNotEmpty()) {
         FileRepository.setActiveList(currentList, resolvedAccountId)
     }
-    when {
-        file.isEncrypted && !file.originalMetadataAvailable -> navController.navigateOnce("file_detail/$resolvedAccountId/$fid")
-        file.isVideo -> navController.navigateOnce("video_player/$resolvedAccountId/$fid")
-        file.isImage -> navController.navigateOnce("image_viewer/$resolvedAccountId/$fid")
-        file.isAudio -> navController.navigateOnce("audio_player/$resolvedAccountId/$fid")
-        file.isTextOrCode -> navController.navigateOnce("text_editor/$resolvedAccountId/$fid")
-        file.isPdf -> navController.navigateOnce("pdf_viewer/$resolvedAccountId/$fid")
-        else -> navController.navigateOnce("file_detail/$resolvedAccountId/$fid")
+    val targetPrefix = when {
+        file.isEncrypted && !file.originalMetadataAvailable -> "file_detail"
+        file.isVideo -> "video_player"
+        file.isImage -> "image_viewer"
+        file.isAudio -> "audio_player"
+        file.isTextOrCode -> "text_editor"
+        file.isPdf -> "pdf_viewer"
+        else -> "file_detail"
     }
+    navController.navigateOnce(buildFileRoute(targetPrefix, resolvedAccountId, fid))
 }
 
 @Composable

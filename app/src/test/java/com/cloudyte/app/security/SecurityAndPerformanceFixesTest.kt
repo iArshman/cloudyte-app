@@ -578,7 +578,8 @@ class SecurityAndPerformanceFixesTest {
                 sessionId: String,
                 contentRange: String,
                 chunkOffset: Long,
-                chunk: okhttp3.RequestBody
+                chunk: okhttp3.RequestBody,
+                chunkSha256: String?
             ): retrofit2.Response<com.cloudyte.app.api.UploadChunkResponse> {
                 directStreamCalls++
                 assertEquals("application/octet-stream", chunk.contentType().toString())
@@ -821,7 +822,8 @@ class SecurityAndPerformanceFixesTest {
                 sessionId: String,
                 contentRange: String,
                 chunkOffset: Long,
-                chunk: okhttp3.RequestBody
+                chunk: okhttp3.RequestBody,
+                chunkSha256: String?
             ): retrofit2.Response<com.cloudyte.app.api.UploadChunkResponse> {
                 chunkAttempts++
                 if (!injectedAbort && chunkOffset == 64L * 1024L) {

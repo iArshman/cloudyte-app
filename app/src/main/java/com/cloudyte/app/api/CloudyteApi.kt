@@ -7,6 +7,7 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.HEAD
 import retrofit2.http.Header
 import retrofit2.http.Multipart
 import retrofit2.http.PATCH
@@ -18,6 +19,12 @@ import retrofit2.http.Query
 import retrofit2.http.Streaming
 
 interface CloudyteApi {
+
+    @GET("/healthz")
+    suspend fun getHealth(): Response<HealthResponse>
+
+    @GET("/readyz")
+    suspend fun getReadiness(): Response<ReadyResponse>
 
     @GET("/api/public/settings")
     suspend fun getPublicSettings(): PublicSettingsResponse
@@ -137,7 +144,8 @@ interface CloudyteApi {
         @Path("sessionId") sessionId: String,
         @Header("Content-Range") contentRange: String,
         @Header("X-Chunk-Offset") chunkOffset: Long,
-        @Body chunk: RequestBody
+        @Body chunk: RequestBody,
+        @Header("X-Chunk-Sha256") chunkSha256: String? = null
     ): Response<UploadChunkResponse>
 
     @POST("/api/upload-sessions/{sessionId}/pause")
@@ -166,6 +174,12 @@ interface CloudyteApi {
         @Query("preview") preview: Int? = null,
         @Header("Range") range: String? = null
     ): Response<ResponseBody>
+
+    @HEAD("/api/download/{accountId}/{fileId}")
+    suspend fun headDownloadFile(
+        @Path("accountId") accountId: String,
+        @Path("fileId") fileId: String
+    ): Response<Void>
 
     @PATCH("/api/files/{fileId}")
     suspend fun renameFile(
@@ -291,5 +305,72 @@ interface CloudyteApi {
 
     @DELETE("/api/sessions")
     suspend fun revokeOtherSessions(): Response<Unit>
+
+    // --- Personal Access Tokens (PATs) ---
+
+    @GET("/api/tokens")
+    suspend fun getTokens(): Response<List<PersonalAccessTokenDto>>
+
+    @POST("/api/tokens")
+    suspend fun createToken(@Body request: CreateTokenRequest): Response<CreateTokenResponse>
+
+    @DELETE("/api/tokens/{tokenId}")
+    suspend fun revokeToken(@Path("tokenId") tokenId: String): Response<RevokeTokenResponse>
+
+    // --- Download Tickets ---
+
+    @POST("/api/download-tickets")
+    suspend fun createDownloadTicket(@Body request: DownloadTicketRequest): Response<DownloadTicketResponse>
+
+    @DELETE("/api/download-tickets/{ticket}")
+    suspend fun revokeDownloadTicket(@Path("ticket") ticket: String): Response<RevokeDownloadTicketResponse>
+
+    @Streaming
+    @GET("/api/download/ticket/{ticket}")
+    suspend fun downloadByTicket(
+        @Path("ticket") ticket: String,
+        @Header("Range") range: String? = null
+    ): Response<ResponseBody>
+
+    @HEAD("/api/download/ticket/{ticket}")
+    suspend fun headDownloadByTicket(@Path("ticket") ticket: String): Response<Void>
+
+    // --- Job Queue Health ---
+
+    @GET("/api/jobs/health")
+    suspend fun getJobsHealth(): Response<JobQueueHealthResponse>
+
+    // --- Admin Endpoints ---
+
+    @GET("/api/admin/stats")
+    suspend fun getAdminStats(): Response<AdminStatsResponse>
+
+    @GET("/api/admin/users")
+    suspend fun getAdminUsers(): Response<List<AdminUserDto>>
+
+    @GET("/api/admin/users/{id}")
+    suspend fun getAdminUserDetails(@Path("id") id: String): Response<AdminUserDetailResponse>
+
+    @POST("/api/admin/users/{id}/toggle")
+    suspend fun toggleAdminUser(@Path("id") id: String): Response<AdminToggleUserResponse>
+
+    @DELETE("/api/admin/users/{id}")
+    suspend fun deleteAdminUser(@Path("id") id: String): Response<Unit>
+
+    @GET("/api/admin/settings")
+    suspend fun getAdminSettings(): Response<AdminGlobalSettingsResponse>
+
+    @POST("/api/admin/settings")
+    suspend fun updateAdminSetting(@Body request: UpdateAdminSettingRequest): Response<Unit>
+
+    @GET("/api/admin/metrics")
+    suspend fun getAdminMetrics(): Response<AdminMetricsResponse>
+
+    @GET("/api/admin/audit-logs")
+    suspend fun getAdminAuditLogs(
+        @Query("userId") userId: String? = null,
+        @Query("action") action: String? = null,
+        @Query("limit") limit: Int? = null
+    ): Response<List<AuditLogDto>>
 }
 

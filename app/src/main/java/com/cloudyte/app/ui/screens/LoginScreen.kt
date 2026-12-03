@@ -50,7 +50,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,11 +62,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -105,11 +106,15 @@ class LoginViewModel : ViewModel() {
         _error.value = null
     }
 
-    fun authenticate(username: String, password: String, onSuccess: () -> Unit) {
+    fun authenticate(
+        username: String,
+        password: String,
+        rememberMe: Boolean = true,
+        onSuccess: () -> Unit
+    ) {
         val cleanUsername = username.trim()
-        val cleanPassword = password.trim()
 
-        if (cleanUsername.isEmpty() || cleanPassword.isEmpty()) {
+        if (cleanUsername.isEmpty() || password.isEmpty()) {
             _error.value = "Please enter both username and password."
             return
         }
@@ -121,13 +126,13 @@ class LoginViewModel : ViewModel() {
                 ApiClient.saveToken(null)
 
                 if (_isRegisterMode.value) {
-                    val regResponse = ApiClient.apiService.register(RegisterRequest(cleanUsername, cleanPassword))
+                    val regResponse = ApiClient.apiService.register(RegisterRequest(cleanUsername, password))
                     if (regResponse.isSuccessful) {
-                        val loginResponse = ApiClient.apiService.login(LoginRequest(cleanUsername, cleanPassword))
+                        val loginResponse = ApiClient.apiService.login(LoginRequest(cleanUsername, password))
                         if (loginResponse.isSuccessful) {
                             val token = loginResponse.body()?.token
                             if (!token.isNullOrEmpty()) {
-                                ApiClient.saveToken(token)
+                                ApiClient.saveToken(token, persist = rememberMe)
                                 onSuccess()
                                 return@launch
                             }
@@ -139,12 +144,12 @@ class LoginViewModel : ViewModel() {
                         _error.value = ApiClient.parseError(errBody, regResponse.code(), isRegister = true)
                     }
                 } else {
-                    val response = ApiClient.apiService.login(LoginRequest(cleanUsername, cleanPassword))
+                    val response = ApiClient.apiService.login(LoginRequest(cleanUsername, password))
                     if (response.isSuccessful) {
                         val body = response.body()
                         val token = body?.token
                         if (!token.isNullOrEmpty()) {
-                            ApiClient.saveToken(token)
+                            ApiClient.saveToken(token, persist = rememberMe)
                             onSuccess()
                         } else if (body?.error != null || body?.message != null) {
                             _error.value = body.error ?: body.message
@@ -156,6 +161,8 @@ class LoginViewModel : ViewModel() {
                         _error.value = ApiClient.parseError(errBody, response.code(), isRegister = false)
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("LoginViewModel", "Auth error", e)
                 val msg = e.localizedMessage
@@ -178,10 +185,10 @@ fun LoginScreen(navController: NavController, viewModel: LoginViewModel = viewMo
     var passwordVisible by remember { mutableStateOf(false) }
     var rememberMe by remember { mutableStateOf(true) }
 
-    val isLoading by viewModel.isLoading.collectAsState()
-    val error by viewModel.error.collectAsState()
-    val isRegisterMode by viewModel.isRegisterMode.collectAsState()
-    val currentServerUrl by ApiClient.baseUrlFlow.collectAsState()
+    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val isRegisterMode by viewModel.isRegisterMode.collectAsStateWithLifecycle()
+    val currentServerUrl by ApiClient.baseUrlFlow.collectAsStateWithLifecycle()
     var showServerDialog by remember { mutableStateOf(false) }
     val ext = MaterialTheme.cloudyteColors
 
@@ -285,8 +292,8 @@ fun LoginScreen(navController: NavController, viewModel: LoginViewModel = viewMo
                         onTogglePassword = { passwordVisible = !passwordVisible },
                         imeAction = ImeAction.Done,
                         onDone = {
-                            if (username.isNotBlank() && password.isNotBlank() && !isLoading) {
-                                viewModel.authenticate(username, password) {
+                            if (username.isNotBlank() && password.isNotEmpty() && !isLoading) {
+                                viewModel.authenticate(username, password, rememberMe = rememberMe) {
                                     navController.navigate("main") {
                                         popUpTo("login") { inclusive = true }
                                     }
@@ -367,7 +374,7 @@ fun LoginScreen(navController: NavController, viewModel: LoginViewModel = viewMo
                     } else {
                         Button(
                             onClick = {
-                                viewModel.authenticate(username, password) {
+                                viewModel.authenticate(username, password, rememberMe = rememberMe) {
                                     navController.navigate("main") {
                                         popUpTo("login") { inclusive = true }
                                     }
@@ -384,7 +391,7 @@ fun LoginScreen(navController: NavController, viewModel: LoginViewModel = viewMo
                                 disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
                                 disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
                             ),
-                            enabled = username.isNotBlank() && password.isNotBlank()
+                            enabled = username.isNotBlank() && password.isNotEmpty()
                         ) {
                             Text(
                                 text = if (isRegisterMode) {
@@ -532,7 +539,11 @@ private fun ExpressiveLoginField(
                     } else {
                         VisualTransformation.None
                     },
-                    keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
+                        autoCorrectEnabled = !isPassword,
+                        imeAction = imeAction
+                    ),
                     keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { innerTextField ->

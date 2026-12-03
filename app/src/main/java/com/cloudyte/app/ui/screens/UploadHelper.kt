@@ -409,13 +409,22 @@ object UploadHelper {
                 encryptionFormatVersion = if (isEncrypted) (encryptionFormatVersion ?: 1) else null,
                 encryptionKeyId = if (isEncrypted) encryptionKeyId else null,
                 encryptedSizeBytes = if (isEncrypted) (encryptedSizeBytes ?: totalBytes) else null,
-                encryptedMetadata = if (isEncrypted) encryptedMetadata else null
+                encryptedMetadata = if (isEncrypted) encryptedMetadata else null,
+                deduplicate = !isEncrypted
             )
             var sessionResponse = provider.createUploadSession(accountId, sessionRequest)
             if (!sessionResponse.isSuccessful || sessionResponse.body() == null) {
                 return@withContext buildFailureResult(sessionResponse, "Could not create upload session", explicitFileName)
             }
             val createdSession = sessionResponse.body()!!
+            if (createdSession.deduplicated == true || createdSession.status.equals("completed", ignoreCase = true)) {
+                onProgress(totalBytes, 100)
+                return@withContext UploadResult(
+                    isSuccess = true,
+                    statusCode = 200,
+                    fileName = explicitFileName
+                )
+            }
             // Creation is idempotent by logical transfer key; query the provider/server state
             // before resuming so local progress is never mistaken for committed bytes.
             val statusResponse = provider.queryUploadSession(createdSession.sessionId)
@@ -602,6 +611,11 @@ object UploadHelper {
                                     readTotal = readCount
                                 }
                                 val maxLiveBytes = (offset + readTotal.toLong() - 1L).coerceAtLeast(offset)
+                                val chunkSha256 = runCatching {
+                                    val digest = MessageDigest.getInstance("SHA-256")
+                                    digest.update(chunkBuffer, 0, readTotal)
+                                    digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                                }.getOrNull()
                                 val body = StreamingChunkRequestBody(
                                     data = chunkBuffer,
                                     byteCount = readTotal,
@@ -616,7 +630,8 @@ object UploadHelper {
                                         sessionId = session.sessionId,
                                         contentRange = "bytes $offset-${offset + readTotal - 1}/$totalBytes",
                                         chunkOffset = offset,
-                                        chunk = body
+                                        chunk = body,
+                                        chunkSha256 = chunkSha256
                                     )
                                 } catch (ioErr: IOException) {
                                     if (!isTransientUploadIo(ioErr) || transientIoRetries >= MAX_INLINE_UPLOAD_IO_RETRIES) {

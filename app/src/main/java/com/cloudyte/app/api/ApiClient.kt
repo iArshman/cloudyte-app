@@ -18,9 +18,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import java.io.File
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,14 +95,23 @@ object ApiClient {
         val expiresAtMs: Long
     )
 
+    private const val MAX_SIGNED_MEDIA_CACHE_ENTRIES = 256
+
     private val signedMediaCache = java.util.concurrent.ConcurrentHashMap<String, CachedMediaLink>()
 
-    fun saveToken(token: String?) {
+    fun saveToken(token: String?, persist: Boolean = true) {
         inMemoryToken = token
         if (token.isNullOrBlank()) {
             signedMediaCache.clear()
         }
-        sharedPreferences?.edit()?.putString(TOKEN_KEY, token)?.apply()
+        sharedPreferences?.edit()?.apply {
+            if (token.isNullOrBlank() || !persist) {
+                remove(TOKEN_KEY)
+            } else {
+                putString(TOKEN_KEY, token)
+            }
+            apply()
+        }
     }
 
     fun getToken(): String? {
@@ -152,14 +164,29 @@ object ApiClient {
         return Result.success(normalized)
     }
 
-    private fun rebuildRetrofitClient() {
-        okHttpClient = createClient(lastHttpCache)
+    private fun rebuildRetrofitClient(attachCache: Cache? = null) {
+        if (attachCache != null && okHttpClient.cache == null) {
+            okHttpClient = okHttpClient.newBuilder()
+                .cache(attachCache)
+                .build()
+        } else {
+            evictIdleConnections()
+        }
         retrofit = Retrofit.Builder()
             .baseUrl("$API_BASE_URL/")
             .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
-        apiService = retrofit.create(CloudyteApi::class.java)
+        delegateApiService = retrofit.create(CloudyteApi::class.java)
+    }
+
+    private fun isPublicOrTicketPath(path: String): Boolean {
+        return path == "/api/login" ||
+            path == "/api/register" ||
+            path == "/healthz" ||
+            path == "/readyz" ||
+            path == "/api/public/settings" ||
+            path.startsWith("/api/download/ticket/")
     }
 
     private val authInterceptor = Interceptor { chain ->
@@ -170,8 +197,7 @@ object ApiClient {
         val baseAllowsHttp = API_BASE_URL.startsWith("http://", ignoreCase = true)
         val isTrustedOrigin = (request.url.isHttps || baseAllowsHttp) &&
             request.url.host.equals(currentApiHost(), ignoreCase = true)
-        val isPublicAuthRoute = path == "/api/login" || path == "/api/register"
-        val attachBearer = isTrustedOrigin && !token.isNullOrEmpty() && !isPublicAuthRoute
+        val attachBearer = isTrustedOrigin && !token.isNullOrEmpty() && !isPublicOrTicketPath(path)
         if (attachBearer) {
             requestBuilder.header("Authorization", "Bearer $token")
         }
@@ -310,8 +336,27 @@ object ApiClient {
         .build()
 
     @Volatile
-    var apiService: CloudyteApi = retrofit.create(CloudyteApi::class.java)
-        private set
+    private var delegateApiService: CloudyteApi = retrofit.create(CloudyteApi::class.java)
+
+    /**
+     * Stable proxy that always delegates to the active [delegateApiService] so repositories
+     * and ViewModels holding a reference stay synced across `init()` and `setBaseUrl()` updates.
+     */
+    val apiService: CloudyteApi = Proxy.newProxyInstance(
+        CloudyteApi::class.java.classLoader,
+        arrayOf(CloudyteApi::class.java)
+    ) { _, method, args ->
+        try {
+            val target = delegateApiService
+            if (args == null) {
+                method.invoke(target)
+            } else {
+                method.invoke(target, *args)
+            }
+        } catch (e: InvocationTargetException) {
+            throw e.targetException ?: e
+        }
+    } as CloudyteApi
 
     private fun openEncryptedPrefs(context: Context): SharedPreferences {
         val masterKey = MasterKey.Builder(context)
@@ -379,8 +424,10 @@ object ApiClient {
             }
         }
         inMemoryToken = inMemoryToken ?: sharedPreferences?.getString(TOKEN_KEY, null)
-        lastHttpCache = Cache(File(context.cacheDir, "http"), 50L * 1024 * 1024)
-        rebuildRetrofitClient()
+        if (lastHttpCache == null) {
+            lastHttpCache = Cache(File(context.cacheDir, "http"), 50L * 1024 * 1024)
+        }
+        rebuildRetrofitClient(attachCache = lastHttpCache)
         initDeferred?.complete(Unit)
     }
 
@@ -422,7 +469,7 @@ object ApiClient {
         if (accountId.isBlank() || fileId.isBlank()) {
             return getCleanDownloadUrl(accountId, fileId, preview)
         }
-        val key = "$accountId:$fileId"
+        val key = "$accountId:$fileId:${if (preview) 1 else 0}"
         val cached = signedMediaCache[key]
         if (cached != null && cached.expiresAtMs > nowMs + 30_000L) {
             return cached.url
@@ -438,6 +485,13 @@ object ApiClient {
                     else -> "$API_BASE_URL/${body.url}"
                 }
                 val expiry = if (body.expiresAt > nowMs) body.expiresAt else (nowMs + 9 * 60 * 1000L)
+                if (signedMediaCache.size >= MAX_SIGNED_MEDIA_CACHE_ENTRIES) {
+                    signedMediaCache.entries.removeIf { it.value.expiresAtMs <= nowMs + 30_000L }
+                    if (signedMediaCache.size >= MAX_SIGNED_MEDIA_CACHE_ENTRIES) {
+                        val oldestKey = signedMediaCache.entries.minByOrNull { it.value.expiresAtMs }?.key
+                        if (oldestKey != null) signedMediaCache.remove(oldestKey)
+                    }
+                }
                 signedMediaCache[key] = CachedMediaLink(resolvedUrl, expiry)
                 resolvedUrl
             } else {
@@ -445,5 +499,26 @@ object ApiClient {
             }
         }.getOrNull()
         return fetched ?: getCleanDownloadUrl(accountId, fileId, preview)
+    }
+
+    fun getTicketDownloadUrl(ticket: String): String {
+        return "$API_BASE_URL/api/download/ticket/${Uri.encode(ticket)}"
+    }
+
+    suspend fun createDownloadTicket(
+        accountId: String,
+        fileId: String,
+        singleUse: Boolean = false,
+        ttlSeconds: Int = 3600,
+        api: CloudyteApi = apiService
+    ): Response<DownloadTicketResponse> {
+        return api.createDownloadTicket(
+            DownloadTicketRequest(
+                accountId = accountId,
+                fileId = fileId,
+                singleUse = singleUse,
+                ttlSeconds = ttlSeconds
+            )
+        )
     }
 }

@@ -32,6 +32,8 @@ import com.cloudyte.app.ui.components.AnimatedWavyLoader
 import com.cloudyte.app.ui.components.CloudyteLogoMark
 import com.cloudyte.app.ui.components.CloudyteWordmark
 import com.cloudyte.app.ui.theme.cloudyteColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun SplashScreen(navController: NavController) {
@@ -40,10 +42,14 @@ fun SplashScreen(navController: NavController) {
         val token = ApiClient.getToken()
         if (!token.isNullOrEmpty()) {
             try {
-                ApiClient.apiService.getProfile()
+                withTimeoutOrNull(4_000L) {
+                    ApiClient.apiService.getProfile()
+                }
                 navController.navigate("main") {
                     popUpTo("splash") { inclusive = true }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: retrofit2.HttpException) {
                 if (e.code() == 401 || e.code() == 403) {
                     ApiClient.saveToken(null)
@@ -55,7 +61,7 @@ fun SplashScreen(navController: NavController) {
                         popUpTo("splash") { inclusive = true }
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 navController.navigate("main") {
                     popUpTo("splash") { inclusive = true }
                 }

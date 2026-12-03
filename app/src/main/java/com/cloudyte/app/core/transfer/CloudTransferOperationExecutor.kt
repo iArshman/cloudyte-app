@@ -88,50 +88,67 @@ class CloudTransferOperationExecutor @JvmOverloads constructor(
         )
         val rawUri = latest.localUri ?: latest.localPath ?: return
         val uri = Uri.parse(rawUri)
-        if (uri.scheme == "file") {
-            val filePath = uri.path
-            if (!filePath.isNullOrBlank()) {
-                val file = File(filePath)
-                val queueDirectory = File(context.filesDir, "queued-text").canonicalFile
-                val canonical = file.canonicalFile
-                if (canonical.name.startsWith("cloudyte-queued-text-") && canonical.parentFile == queueDirectory) {
-                    canonical.delete()
-                    return
-                }
-            }
+        if (isQueuedTextTempFile(uri)) {
+            cleanupTemporaryUploadSourceIfApplicable(uri)
+            return
         }
 
-            if (latest.direction != TransferDirection.DOWNLOAD.name) {
-                val plaintextSize = latest.plaintextSizeBytes ?: latest.totalBytes
-                val lastModified = resolveSourceLastModified(uri, latest.createdAt)
-                val contentHash = cachedPlaintextHash
-                    ?: if (!latest.isEncrypted && !latest.checksum.isNullOrBlank()) {
-                        latest.checksum
-                    } else {
-                        computeSha256Safely(uri)
-                    }
-                runCatching {
-                    database.uploadRecordDao().insertRecord(
-                        com.cloudyte.app.db.LocalUploadRecord(
-                            localUri = rawUri,
-                            fileName = latest.fileName,
-                            fileSize = plaintextSize,
-                            lastModified = lastModified,
-                            targetAccountId = latest.accountId,
-                            targetFolderId = latest.parentFolderId ?: latest.remotePath ?: "root",
-                            cloudFileId = latest.remoteId ?: latest.fileId,
-                            uploadedAt = System.currentTimeMillis(),
-                            status = "SUCCESS",
-                            contentHash = contentHash
-                        )
+        if (latest.direction != TransferDirection.DOWNLOAD.name) {
+            val plaintextSize = latest.plaintextSizeBytes ?: latest.totalBytes
+            val lastModified = resolveSourceLastModified(uri, latest.createdAt)
+            val contentHash = cachedPlaintextHash
+                ?: if (!latest.isEncrypted && !latest.checksum.isNullOrBlank()) {
+                    latest.checksum
+                } else {
+                    computeSha256Safely(uri)
+                }
+            runCatching {
+                database.uploadRecordDao().insertRecord(
+                    com.cloudyte.app.db.LocalUploadRecord(
+                        localUri = rawUri,
+                        fileName = latest.fileName,
+                        fileSize = plaintextSize,
+                        lastModified = lastModified,
+                        targetAccountId = latest.accountId,
+                        targetFolderId = latest.parentFolderId ?: latest.remotePath ?: "root",
+                        cloudFileId = latest.remoteId ?: latest.fileId,
+                        uploadedAt = System.currentTimeMillis(),
+                        status = "SUCCESS",
+                        contentHash = contentHash
                     )
-                }
-
-                if (latest.direction == TransferDirection.BACKUP.name && runCatching { shouldDeleteAfterBackupUpload() }.getOrDefault(false)) {
-                    deleteEligibleLocalBackupSource(latest, uri, expectedSha256 = contentHash)
-                }
+                )
             }
+
+            if (latest.direction == TransferDirection.BACKUP.name && runCatching { shouldDeleteAfterBackupUpload() }.getOrDefault(false)) {
+                deleteEligibleLocalBackupSource(latest, uri, expectedSha256 = contentHash)
+            }
+
+            cleanupTemporaryUploadSourceIfApplicable(uri)
         }
+    }
+
+    private fun isQueuedTextTempFile(uri: Uri): Boolean {
+        if (uri.scheme != "file") return false
+        val filePath = uri.path ?: return false
+        val queueDirectory = runCatching { File(context.filesDir, "queued-text").canonicalFile }.getOrNull() ?: return false
+        val canonical = runCatching { File(filePath).canonicalFile }.getOrNull() ?: return false
+        return canonical.name.startsWith("cloudyte-queued-text-") && canonical.parentFile == queueDirectory
+    }
+
+    private fun cleanupTemporaryUploadSourceIfApplicable(uri: Uri) {
+        if (uri.scheme != "file") return
+        val filePath = uri.path ?: return
+        val canonical = runCatching { File(filePath).canonicalFile }.getOrNull() ?: return
+        val queueDirectory = runCatching { File(context.filesDir, "queued-text").canonicalFile }.getOrNull()
+        val safStageDir = runCatching { File(context.cacheDir, "saf_upload_staging").canonicalFile }.getOrNull()
+        val shareStageDir = runCatching { File(context.cacheDir, "share_upload_staging").canonicalFile }.getOrNull()
+        val shouldDelete = (queueDirectory != null && canonical.name.startsWith("cloudyte-queued-text-") && canonical.parentFile == queueDirectory) ||
+            (safStageDir != null && canonical.parentFile == safStageDir) ||
+            (shareStageDir != null && canonical.parentFile == shareStageDir)
+        if (shouldDelete) {
+            runCatching { canonical.delete() }
+        }
+    }
 
     private suspend fun deleteEligibleLocalBackupSource(
         transfer: LocalTransfer,
@@ -281,6 +298,10 @@ class CloudTransferOperationExecutor @JvmOverloads constructor(
                 runCatching {
                     providers.forAccountType(accountType).cancelUploadSession(sessionId)
                 }
+            }
+            val rawUri = latest.localUri ?: latest.localPath
+            if (!rawUri.isNullOrBlank()) {
+                cleanupTemporaryUploadSourceIfApplicable(Uri.parse(rawUri))
             }
         } else {
             val dest = latest.localUri ?: latest.localPath

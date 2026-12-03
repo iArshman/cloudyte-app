@@ -256,7 +256,7 @@ fun ImageViewerScreen(
             },
             onOpenDetails = {
                 val navAcc = resolvedAccId.ifBlank { accountId }
-                navController.navigate("file_detail/$navAcc/${currentFile.effectiveId}")
+                navController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", navAcc, currentFile.effectiveId))
             },
             onRename = { showRenameDialog = true },
             onMove = {
@@ -394,7 +394,7 @@ fun ImageViewerScreen(
                                     primaryIcon = Icons.Default.MenuBook,
                                     onTapBackdrop = { showControls = !showControls },
                                     onPrimaryClick = {
-                                        navController.navigate("pdf_viewer/${pageAcc.ifBlank { accountId }}/${pageFile.effectiveId}")
+                                        navController.navigate(com.cloudyte.app.ui.buildFileRoute("pdf_viewer", pageAcc.ifBlank { accountId }, pageFile.effectiveId))
                                     }
                                 )
                             }
@@ -408,7 +408,7 @@ fun ImageViewerScreen(
                                     primaryIcon = Icons.Default.PlayArrow,
                                     onTapBackdrop = { showControls = !showControls },
                                     onPrimaryClick = {
-                                        navController.navigate("audio_player/${pageAcc.ifBlank { accountId }}/${pageFile.effectiveId}")
+                                        navController.navigate(com.cloudyte.app.ui.buildFileRoute("audio_player", pageAcc.ifBlank { accountId }, pageFile.effectiveId))
                                     }
                                 )
                             }
@@ -422,7 +422,7 @@ fun ImageViewerScreen(
                                     primaryIcon = Icons.Default.EditNote,
                                     onTapBackdrop = { showControls = !showControls },
                                     onPrimaryClick = {
-                                        navController.navigate("text_editor/${pageAcc.ifBlank { accountId }}/${pageFile.effectiveId}")
+                                        navController.navigate(com.cloudyte.app.ui.buildFileRoute("text_editor", pageAcc.ifBlank { accountId }, pageFile.effectiveId))
                                     }
                                 )
                             }
@@ -443,7 +443,7 @@ fun ImageViewerScreen(
                                         }
                                     },
                                     onSecondaryClick = {
-                                        navController.navigate("file_detail/${pageAcc.ifBlank { accountId }}/${pageFile.effectiveId}")
+                                        navController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", pageAcc.ifBlank { accountId }, pageFile.effectiveId))
                                     }
                                 )
                             }

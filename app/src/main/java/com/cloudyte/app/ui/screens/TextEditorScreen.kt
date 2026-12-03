@@ -56,8 +56,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +97,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val MAX_TEXT_EDITOR_BYTES = 2 * 1024 * 1024L
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TextEditorScreen(
@@ -127,6 +129,7 @@ fun TextEditorScreen(
 
     var textContent by remember { mutableStateOf("") }
     var originalContent by remember { mutableStateOf("") }
+    var isTruncatedLargeFile by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -146,7 +149,7 @@ fun TextEditorScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var snackbarMsg by remember { mutableStateOf<String?>(null) }
-    val downloadedIds by OfflineFileManager.downloadedFiles.collectAsState()
+    val downloadedIds by OfflineFileManager.downloadedFiles.collectAsStateWithLifecycle()
 
     val effectiveAccId = file?.effectiveAccountId?.takeIf { it.isNotBlank() }
         ?: accountId.takeIf { it.isNotBlank() && it != "all" && it != "root" }.orEmpty()
@@ -169,9 +172,31 @@ fun TextEditorScreen(
                 accountId = effectiveAccId.ifBlank { accountId },
                 file = resolvedFile
             ).getOrThrow()
-            val content = withContext(Dispatchers.IO) { readyFile.readText() }
+            val (content, truncated) = withContext(Dispatchers.IO) {
+                val fileLen = readyFile.length()
+                if (fileLen > MAX_TEXT_EDITOR_BYTES) {
+                    val bytes = ByteArray(MAX_TEXT_EDITOR_BYTES.toInt())
+                    val readCount = readyFile.inputStream().use { input ->
+                        var offset = 0
+                        while (offset < bytes.size) {
+                            val r = input.read(bytes, offset, bytes.size - offset)
+                            if (r <= 0) break
+                            offset += r
+                        }
+                        offset
+                    }
+                    String(bytes, 0, readCount, Charsets.UTF_8) to true
+                } else {
+                    readyFile.readText() to false
+                }
+            }
             textContent = content
             originalContent = content
+            isTruncatedLargeFile = truncated
+            if (truncated) {
+                isEditMode = false
+                snackbarMsg = "Large file truncated to 2 MB preview (read-only). Download to view full file."
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -182,13 +207,21 @@ fun TextEditorScreen(
     }
 
     fun saveContent() {
-        if (isSaving || app == null) return
+        if (isSaving || app == null || isTruncatedLargeFile) return
         isSaving = true
         coroutineScope.launch {
             try {
-                val queueDirectory = java.io.File(context.filesDir, "queued-text").apply { mkdirs() }
-                val stagedFile = java.io.File.createTempFile("cloudyte-queued-text-", ".txt", queueDirectory)
-                stagedFile.writeText(textContent)
+                val snapshotText = textContent
+                val (stagedFile, remoteFolder) = withContext(Dispatchers.IO) {
+                    val queueDirectory = java.io.File(context.filesDir, "queued-text").apply { mkdirs() }
+                    val temp = java.io.File.createTempFile("cloudyte-queued-text-", ".txt", queueDirectory)
+                    temp.writeText(snapshotText)
+                    val folderId = app.container.database.cloudFileDao()
+                        .getFileById(fileId)
+                        ?.folderId
+                        ?.takeIf { it.isNotBlank() && it != "root" }
+                    temp to folderId
+                }
                 val shouldEncrypt = file?.isEncrypted == true || runCatching {
                     com.cloudyte.app.data.UserPreferences.observe(context).first().isUploadEncryptionEnabled
                 }.getOrDefault(false)
@@ -197,6 +230,7 @@ fun TextEditorScreen(
                     accountId = targetAccount,
                     fileName = fileName,
                     localPath = Uri.fromFile(stagedFile).toString(),
+                    remotePath = remoteFolder,
                     direction = com.cloudyte.app.db.TransferDirection.UPLOAD,
                     totalBytes = stagedFile.length(),
                     isEncrypted = shouldEncrypt,
@@ -205,9 +239,11 @@ fun TextEditorScreen(
                     originalSize = if (shouldEncrypt) stagedFile.length() else null
                 )
                 app.container.transferCoordinator.dispatch(com.cloudyte.app.core.transfer.TransferCommand.Start(transferId))
-                originalContent = textContent
+                originalContent = snapshotText
                 isEditMode = false
                 snackbarMsg = "Save queued for upload"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 Toast.makeText(context, error.message ?: "Failed to queue save", Toast.LENGTH_LONG).show()
             } finally {
@@ -258,7 +294,7 @@ fun TextEditorScreen(
             },
             onOpenDetails = {
                 val navAcc = effectiveAccId.ifBlank { accountId }
-                navController.navigate("file_detail/$navAcc/$fileId")
+                navController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", navAcc, fileId))
             },
             onRename = { showRenameDialog = true },
             onMove = {
@@ -368,12 +404,14 @@ fun TextEditorScreen(
                         )
                     }
 
-                    IconButton(onClick = { isEditMode = !isEditMode }) {
-                        Icon(
-                            imageVector = if (isEditMode) Icons.Default.Visibility else Icons.Default.Edit,
-                            contentDescription = if (isEditMode) "View mode" else "Edit mode",
-                            tint = if (isEditMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
+                    if (!isTruncatedLargeFile) {
+                        IconButton(onClick = { isEditMode = !isEditMode }) {
+                            Icon(
+                                imageVector = if (isEditMode) Icons.Default.Visibility else Icons.Default.Edit,
+                                contentDescription = if (isEditMode) "View mode" else "Edit mode",
+                                tint = if (isEditMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
 
                     if (isEditMode || textContent != originalContent) {
@@ -548,21 +586,28 @@ fun TextEditorScreen(
                             .fillMaxSize()
                             .verticalScroll(verticalScroll)
                     ) {
-                        Column(
+                        val lineNumbersText = remember(lineCount) {
+                            buildString(lineCount * 5) {
+                                for (i in 1..lineCount) {
+                                    if (i > 1) append('\n')
+                                    append(i)
+                                }
+                            }
+                        }
+                        Box(
                             modifier = Modifier
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                 .padding(horizontal = 8.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.End
+                            contentAlignment = Alignment.TopEnd
                         ) {
-                            for (i in 1..lineCount) {
-                                Text(
-                                    text = "$i",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                    fontSize = fontSize.sp,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    lineHeight = (fontSize * 1.4f).sp
-                                )
-                            }
+                            Text(
+                                text = lineNumbersText,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                fontSize = fontSize.sp,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                lineHeight = (fontSize * 1.4f).sp,
+                                textAlign = TextAlign.End
+                            )
                         }
 
                         Box(

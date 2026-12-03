@@ -12,3 +12,5 @@ debug.keystore.base64
 public/
 metadata.json
 API_DOCUMENTATION*.md
+AGENT_CONTEXT.md
+

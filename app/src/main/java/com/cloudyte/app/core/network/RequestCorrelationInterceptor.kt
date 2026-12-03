@@ -12,6 +12,7 @@ class RequestCorrelationInterceptor(
         onCorrelation(correlationId)
         val request = chain.request().newBuilder()
             .header("X-Correlation-Id", correlationId)
+            .header("X-Request-Id", correlationId)
             .build()
         return chain.proceed(request)
     }

@@ -217,21 +217,46 @@ fun AudioPlayerScreen(
         if (backgroundPlaybackSetting) {
             try {
                 val token = SessionToken(context, ComponentName(context, AudioPlaybackService::class.java))
+                var isDisposed = false
                 val future = MediaController.Builder(context, token).buildAsync()
                 controllerFuture = future
                 future.addListener({
+                    if (isDisposed) {
+                        runCatching { future.get().release() }
+                        return@addListener
+                    }
                     try {
                         val controller = future.get()
+                        if (isDisposed) {
+                            controller.release()
+                            return@addListener
+                        }
                         boundPlayer = controller
                         activePlayer = controller
                         isLocalFallbackPlayer = false
                     } catch (_: Exception) {
+                        if (isDisposed) return@addListener
                         val fallback = createLocalPlayer()
                         boundPlayer = fallback
                         activePlayer = fallback
                         isLocalFallbackPlayer = true
                     }
                 }, ContextCompat.getMainExecutor(context))
+                return@DisposableEffect onDispose {
+                    isDisposed = true
+                    val currentControllerFuture = controllerFuture
+                    val currentPlayer = boundPlayer
+                    if (currentControllerFuture != null && !isLocalFallbackPlayer) {
+                        if (!backgroundPlaybackSetting) {
+                            currentPlayer?.stop()
+                            context.stopService(Intent(context, AudioPlaybackService::class.java))
+                        }
+                        MediaController.releaseFuture(currentControllerFuture)
+                    } else {
+                        currentPlayer?.release()
+                    }
+                    activePlayer = null
+                }
             } catch (_: Exception) {
                 val fallback = createLocalPlayer()
                 boundPlayer = fallback
@@ -526,7 +551,7 @@ fun AudioPlayerScreen(
             },
             onOpenDetails = {
                 val navAcc = effectiveAccId.ifBlank { accountId }
-                navController.navigate("file_detail/$navAcc/$fileId")
+                navController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", navAcc, fileId))
             },
             onRename = { showRenameDialog = true },
             onMove = {

@@ -30,7 +30,8 @@ interface CloudProvider {
         sessionId: String,
         contentRange: String,
         chunkOffset: Long,
-        chunk: RequestBody
+        chunk: RequestBody,
+        chunkSha256: String? = null
     ): Response<UploadChunkResponse> =
         uploadChunk(sessionId, contentRange, MultipartBody.Part.createFormData("chunk", "chunk.bin", chunk))
     suspend fun pauseUploadSession(sessionId: String): Response<UploadSessionResponse> =
@@ -61,8 +62,9 @@ abstract class ApiCloudProvider(private val api: CloudyteApi) : CloudProvider {
         sessionId: String,
         contentRange: String,
         chunkOffset: Long,
-        chunk: RequestBody
-    ) = api.uploadChunkStream(sessionId, contentRange, chunkOffset, chunk)
+        chunk: RequestBody,
+        chunkSha256: String?
+    ) = api.uploadChunkStream(sessionId, contentRange, chunkOffset, chunk, chunkSha256)
     override suspend fun pauseUploadSession(sessionId: String) = api.pauseUploadSession(sessionId)
     override suspend fun resumeUploadSession(sessionId: String) = api.resumeUploadSession(sessionId)
     override suspend fun completeUploadSession(sessionId: String) = api.completeUploadSession(sessionId)
@@ -89,7 +91,7 @@ class TelegramProvider(api: CloudyteApi) : ApiCloudProvider(api) {
         supportsResumableUpload = true,
         supportsProviderNativeResumability = false,
         supportsProviderSessionCancellation = false,
-        supportsResumableDownload = false
+        supportsResumableDownload = true
     )
 }
 

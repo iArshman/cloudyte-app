@@ -96,11 +96,20 @@ import com.cloudyte.app.features.player.performInAppDownload
 import com.cloudyte.app.features.player.performShareFileLink
 import com.cloudyte.app.ui.theme.FilePdf
 import com.cloudyte.app.ui.theme.MetricLabelTextStyle
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+private class PdfRendererHolder {
+    @Volatile
+    var isClosed: Boolean = false
+    var pfd: ParcelFileDescriptor? = null
+    var renderer: PdfRenderer? = null
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -140,7 +149,7 @@ fun PdfViewerScreen(
     var retryTrigger by remember { mutableIntStateOf(0) }
 
     var pageCount by remember { mutableIntStateOf(0) }
-    var pfd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
+    val rendererHolder = remember { PdfRendererHolder() }
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
     val renderMutex = remember { Mutex() }
 
@@ -206,11 +215,24 @@ fun PdfViewerScreen(
             val descriptor = withContext(Dispatchers.IO) {
                 ParcelFileDescriptor.open(cachedPdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
             }
-            val pdfRenderer = withContext(Dispatchers.IO) { PdfRenderer(descriptor) }
+            val pdfRenderer = withContext(Dispatchers.IO) {
+                try {
+                    PdfRenderer(descriptor)
+                } catch (e: Exception) {
+                    runCatching { descriptor.close() }
+                    throw e
+                }
+            }
             renderMutex.withLock {
-                runCatching { renderer?.close() }
-                runCatching { pfd?.close() }
-                pfd = descriptor
+                if (rendererHolder.isClosed) {
+                    runCatching { pdfRenderer.close() }
+                    runCatching { descriptor.close() }
+                    return@withLock
+                }
+                runCatching { rendererHolder.renderer?.close() }
+                runCatching { rendererHolder.pfd?.close() }
+                rendererHolder.pfd = descriptor
+                rendererHolder.renderer = pdfRenderer
                 renderer = pdfRenderer
                 pageCount = pdfRenderer.pageCount
             }
@@ -231,8 +253,15 @@ fun PdfViewerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching { renderer?.close() }
-            runCatching { pfd?.close() }
+            rendererHolder.isClosed = true
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                renderMutex.withLock {
+                    runCatching { rendererHolder.renderer?.close() }
+                    runCatching { rendererHolder.pfd?.close() }
+                    rendererHolder.renderer = null
+                    rendererHolder.pfd = null
+                }
+            }
         }
     }
 
@@ -318,7 +347,7 @@ fun PdfViewerScreen(
             },
             onOpenDetails = {
                 val navAcc = effectiveAccId.ifBlank { accountId }
-                navController.navigate("file_detail/$navAcc/$fileId")
+                navController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", navAcc, fileId))
             },
             onRename = { showRenameDialog = true },
             onMove = {
@@ -431,13 +460,22 @@ fun PdfViewerScreen(
                         modifier = Modifier.align(Alignment.Center),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        CircularProgressIndicator(
-                            progress = { if (loadProgress in 0.05f..0.99f) loadProgress else 0f },
-                            color = FilePdf,
-                            trackColor = Color.White.copy(alpha = 0.16f),
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(40.dp)
-                        )
+                        if (loadProgress in 0.05f..0.99f) {
+                            CircularProgressIndicator(
+                                progress = { loadProgress },
+                                color = FilePdf,
+                                trackColor = Color.White.copy(alpha = 0.16f),
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(40.dp)
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                color = FilePdf,
+                                trackColor = Color.White.copy(alpha = 0.16f),
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(40.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
                             text = "Opening PDF…",
@@ -517,6 +555,7 @@ fun PdfViewerScreen(
                             PdfPageCard(
                                 pageIndex = index,
                                 renderer = renderer,
+                                rendererHolder = rendererHolder,
                                 renderMutex = renderMutex,
                                 cache = pageCache,
                                 targetWidthPx = targetWidthPx
@@ -645,6 +684,7 @@ fun PdfViewerScreen(
 private fun PdfPageCard(
     pageIndex: Int,
     renderer: PdfRenderer?,
+    rendererHolder: PdfRendererHolder,
     renderMutex: Mutex,
     cache: LruCache<Int, Bitmap>,
     targetWidthPx: Int
@@ -664,6 +704,9 @@ private fun PdfPageCard(
         val activeRenderer = renderer ?: return@LaunchedEffect
         val rendered = withContext(Dispatchers.IO) {
             renderMutex.withLock {
+                if (rendererHolder.isClosed || rendererHolder.renderer !== activeRenderer) {
+                    return@withLock null
+                }
                 if (pageIndex < 0 || pageIndex >= activeRenderer.pageCount) return@withLock null
                 val page = activeRenderer.openPage(pageIndex)
                 try {

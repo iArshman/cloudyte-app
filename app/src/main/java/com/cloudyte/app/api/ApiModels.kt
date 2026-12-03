@@ -464,7 +464,8 @@ data class UploadSessionRequest(
     val encryptionFormatVersion: Int? = null,
     val encryptionKeyId: String? = null,
     val encryptedSizeBytes: Long? = null,
-    val encryptedMetadata: EncryptedMetadataEnvelope? = null
+    val encryptedMetadata: EncryptedMetadataEnvelope? = null,
+    val deduplicate: Boolean? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -483,7 +484,10 @@ data class UploadSessionResponse(
     val encryptionKeyId: String? = null,
     val encryptedMetadata: EncryptedMetadataEnvelope? = null,
     val encryptedSizeBytes: Long? = null,
-    val opaqueRemoteName: String? = null
+    val opaqueRemoteName: String? = null,
+    val deduplicated: Boolean? = null,
+    val existingFileId: String? = null,
+    val file: CloudFile? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -702,6 +706,243 @@ data class ParsedApiError(
     val code: String? = null,
     val requestId: String? = null,
     val retryable: Boolean? = null
+)
+
+// --- Health & Readiness Models ---
+
+@JsonClass(generateAdapter = true)
+data class HealthResponse(
+    val ok: Boolean = true,
+    val uptimeSec: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class ReadyResponse(
+    val ok: Boolean = true,
+    val status: String = "ready",
+    val mongo: Boolean = true,
+    val diskHeadroom: Boolean = true
+)
+
+// --- Personal Access Tokens (PATs) ---
+
+@JsonClass(generateAdapter = true)
+data class PersonalAccessTokenDto(
+    val id: String? = null,
+    val tokenId: String = "",
+    val name: String = "",
+    val tokenPreview: String? = null,
+    val scopes: List<String> = emptyList(),
+    val accountId: String? = null,
+    val rootFolderId: String? = null,
+    val createdAt: String? = null,
+    val lastUsedAt: String? = null,
+    val expiresAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateTokenRequest(
+    val name: String,
+    val scopes: List<String>,
+    val accountId: String? = null,
+    val rootFolderId: String? = null,
+    val expiresInDays: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateTokenResponse(
+    val tokenId: String = "",
+    val name: String = "",
+    val token: String = "",
+    val scopes: List<String> = emptyList(),
+    val accountId: String? = null,
+    val rootFolderId: String? = null,
+    val createdAt: String? = null,
+    val expiresAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class RevokeTokenResponse(
+    val success: Boolean = false,
+    val revokedTokenId: String? = null
+)
+
+// --- Download Tickets ---
+
+@JsonClass(generateAdapter = true)
+data class DownloadTicketRequest(
+    val accountId: String,
+    val fileId: String,
+    val singleUse: Boolean = false,
+    val ttlSeconds: Int = 3600
+)
+
+@JsonClass(generateAdapter = true)
+data class DownloadTicketResponse(
+    val ticket: String = "",
+    val downloadUrl: String = "",
+    val expiresAt: String? = null,
+    val singleUse: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class RevokeDownloadTicketResponse(
+    val success: Boolean = false,
+    val revokedTicket: String? = null
+)
+
+// --- Job Queue Health ---
+
+@JsonClass(generateAdapter = true)
+data class JobQueueTotals(
+    val queued: Int = 0,
+    val running: Int = 0,
+    val failed: Int = 0,
+    val deadLettered: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class JobQueueHealthResponse(
+    val ok: Boolean = false,
+    val workerId: String? = null,
+    val activeWorkers: Int? = null,
+    val maxConcurrentWorkers: Int? = null,
+    val maxQueueDepth: Int? = null,
+    val lastWorkerHeartbeatAt: String? = null,
+    val workerHeartbeats: Int? = null,
+    val totals: JobQueueTotals? = null,
+    val queues: Map<String, Any?>? = null
+)
+
+// --- Admin Endpoints ---
+
+@JsonClass(generateAdapter = true)
+data class AdminStatsResponse(
+    val totalUsers: Int = 0,
+    val totalAccounts: Int = 0,
+    val totalFiles: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminUserDto(
+    val id: String? = null,
+    val _id: String? = null,
+    val username: String = "",
+    val isAdmin: Boolean = false,
+    val isActive: Boolean = true,
+    val accountCount: Int = 0,
+    val createdAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminUserDetailResponse(
+    val id: String? = null,
+    val _id: String? = null,
+    val username: String = "",
+    val isAdmin: Boolean = false,
+    val isActive: Boolean = true,
+    val createdAt: String? = null,
+    val accounts: List<Account> = emptyList(),
+    val storageStats: StorageSummary? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminToggleUserResponse(
+    val success: Boolean = false,
+    val isActive: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminGlobalSettingsResponse(
+    val registrationEnabled: Boolean = true,
+    val webRegistrationEnabled: Boolean = true,
+    val botRegistrationEnabled: Boolean = true
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateAdminSettingRequest(
+    val key: String,
+    val value: Any
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminMetricsMemory(
+    val rss: Long = 0L,
+    val heapTotal: Long = 0L,
+    val heapUsed: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminMetricsDisk(
+    val tempFreeHeadroomOk: Boolean = true,
+    val tempDirBytes: Long = 0L,
+    val tempFileCount: Int = 0,
+    val thumbDirBytes: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminMetricsUploads(
+    val activeGlobal: Int = 0,
+    val completed: Int = 0,
+    val failed: Int = 0,
+    val bytesTotal: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminMetricsDownloads(
+    val activeGlobal: Int = 0,
+    val bytesTotal: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminMetricsJobs(
+    val queued: Int = 0,
+    val running: Int = 0,
+    val failed: Int = 0,
+    val deadLetter: Int = 0,
+    val transfersCompleted: Int = 0,
+    val transfersFailed: Int = 0,
+    val workerHeartbeats: Int = 0,
+    val lastWorkerHeartbeatAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminMetricsCache(
+    val driveCacheKeys: Int = 0,
+    val driveCacheHits: Int = 0,
+    val driveCacheMisses: Int = 0,
+    val thumbCacheKeys: Int = 0,
+    val failedThumbCacheKeys: Int = 0,
+    val authCacheKeys: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminMetricsResponse(
+    val uptimeSeconds: Long = 0L,
+    val activeConnections: Int = 0,
+    val eventLoopLagMs: Double = 0.0,
+    val openFileDescriptors: Int = 0,
+    val memoryUsage: AdminMetricsMemory? = null,
+    val disk: AdminMetricsDisk? = null,
+    val uploads: AdminMetricsUploads? = null,
+    val downloads: AdminMetricsDownloads? = null,
+    val jobs: AdminMetricsJobs? = null,
+    val cache: AdminMetricsCache? = null,
+    val alerts: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class AuditLogDto(
+    val id: String? = null,
+    val _id: String? = null,
+    val userId: String? = null,
+    val username: String? = null,
+    val action: String = "",
+    val details: Map<String, Any?>? = null,
+    val ip: String? = null,
+    val userAgent: String? = null,
+    val timestamp: String? = null,
+    val createdAt: String? = null
 )
 
 

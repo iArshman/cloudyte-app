@@ -249,7 +249,7 @@ fun VideoPlayerScreen(
             },
             onOpenDetails = {
                 val navAcc = effectiveAccId.ifBlank { accountId }
-                navController.navigate("file_detail/$navAcc/${file.effectiveId}")
+                navController.navigate(com.cloudyte.app.ui.buildFileRoute("file_detail", navAcc, file.effectiveId))
             },
             onRename = { showRenameDialog = true },
             onMove = {
