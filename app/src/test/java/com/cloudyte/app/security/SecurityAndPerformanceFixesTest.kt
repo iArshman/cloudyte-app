@@ -73,10 +73,24 @@ class SecurityAndPerformanceFixesTest {
     @After
     fun tearDown() {
         ApiClient.saveToken(null)
+        ApiClient.setBaseUrl(context, null)
+    }
+
+    @Test
+    fun apiClient_defaultBaseUrlIsEmpty_andCanBeConfiguredAndCleared() {
+        ApiClient.setBaseUrl(context, null)
+        assertEquals("", ApiClient.API_BASE_URL)
+        assertFalse(ApiClient.isServerConfigured())
+        assertEquals("", ApiClient.normalizeServerUrl("   ").getOrNull())
+
+        val configured = ApiClient.setBaseUrl(context, "drive.example.com/").getOrThrow()
+        assertEquals("https://drive.example.com", configured)
+        assertTrue(ApiClient.isServerConfigured())
     }
 
     @Test
     fun apiClient_urlsDoNotContainQueryTokens_andAuthInterceptorScopesToTrustedHttpsOrigin() {
+        ApiClient.setBaseUrl(context, "https://drive.example.com")
         ApiClient.saveToken("secret-jwt-token-123")
 
         val thumbUrl = ApiClient.getThumbUrl("acc_1", "file_1", size = 256)

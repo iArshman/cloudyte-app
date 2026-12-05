@@ -245,7 +245,7 @@ fun SettingsSectionScreen(
                             GroupedListItem(key = "server_url") {
                                 SettingsClickRow(
                                     title = stringResource(R.string.settings_server_url),
-                                    subtitle = "$currentServerUrl · Tap to edit",
+                                    subtitle = if (currentServerUrl.isNotBlank()) "$currentServerUrl · Tap to edit" else "Not configured · Tap to set",
                                     icon = Icons.Outlined.Dns,
                                     onClick = { showServerUrlDialog = true },
                                     modifier = Modifier.testTag("settings_server_url_row")
@@ -968,7 +968,9 @@ fun SettingsSectionScreen(
             onSaved = { newUrl ->
                 showServerUrlDialog = false
                 scope.launch {
-                    snackbarHostState.showSnackbar("Server URL updated to $newUrl")
+                    snackbarHostState.showSnackbar(
+                        if (newUrl.isNotBlank()) "Server URL updated to $newUrl" else "Server URL cleared"
+                    )
                 }
             }
         )

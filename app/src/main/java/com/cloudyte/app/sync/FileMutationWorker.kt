@@ -24,6 +24,7 @@ import kotlin.random.Random
 
 class FileMutationWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        ApiClient.awaitInitialized()
         val database = AppDatabase.getDatabase(applicationContext)
         val dao = database.fileMutationDao()
         val repository = (applicationContext as? com.cloudyte.app.CloudyteApplication)?.container?.cloudFileRepository

@@ -40,7 +40,7 @@ fun SplashScreen(navController: NavController) {
     LaunchedEffect(Unit) {
         ApiClient.awaitInitialized()
         val token = ApiClient.getToken()
-        if (!token.isNullOrEmpty()) {
+        if (!token.isNullOrEmpty() && ApiClient.isServerConfigured()) {
             try {
                 withTimeoutOrNull(4_000L) {
                     ApiClient.apiService.getProfile()

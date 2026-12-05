@@ -120,6 +120,11 @@ class LoginViewModel : ViewModel() {
         }
 
         viewModelScope.launch {
+            ApiClient.awaitInitialized()
+            if (!ApiClient.isServerConfigured()) {
+                _error.value = "Please configure your server URL below before signing in."
+                return@launch
+            }
             _isLoading.value = true
             _error.value = null
             try {
@@ -456,14 +461,18 @@ fun LoginScreen(navController: NavController, viewModel: LoginViewModel = viewMo
                         Icon(
                             imageVector = Icons.Default.Dns,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (currentServerUrl.isNotBlank()) MaterialTheme.colorScheme.onSurfaceVariant else ext.lightAccent,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Server: ${currentServerUrl.removePrefix("https://").removePrefix("http://")}",
+                            text = if (currentServerUrl.isNotBlank()) {
+                                "Server: ${currentServerUrl.removePrefix("https://").removePrefix("http://")}"
+                            } else {
+                                "Server: Not configured (tap to set)"
+                            },
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (currentServerUrl.isNotBlank()) MaterialTheme.colorScheme.onSurfaceVariant else ext.lightAccent
                         )
                     }
                 }

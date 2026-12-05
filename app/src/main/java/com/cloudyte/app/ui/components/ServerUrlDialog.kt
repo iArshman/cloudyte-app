@@ -54,7 +54,7 @@ fun ServerUrlConfigDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Point Cloudyte to a custom backend domain or testing instance. Leave blank or reset to use the default server.",
+                    text = "Enter your Cloudyte backend server domain or self-hosted instance URL.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -65,7 +65,7 @@ fun ServerUrlConfigDialog(
                         validationError = null
                     },
                     label = { Text("Server address") },
-                    placeholder = { Text(ApiClient.DEFAULT_API_BASE_URL) },
+                    placeholder = { Text("https://drive.example.com") },
                     singleLine = true,
                     isError = validationError != null,
                     shape = RoundedCornerShape(16.dp),
@@ -87,19 +87,24 @@ fun ServerUrlConfigDialog(
                 ) {
                     TextButton(
                         onClick = {
-                            inputUrl = ApiClient.DEFAULT_API_BASE_URL
+                            inputUrl = ""
                             validationError = null
                         },
                         modifier = Modifier.testTag("server_url_reset_button")
                     ) {
-                        Text("Reset default")
+                        Text("Clear")
                     }
                     TextButton(
                         onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Server URL", currentUrl))
-                            Toast.makeText(context, "Server URL copied", Toast.LENGTH_SHORT).show()
+                            if (currentUrl.isBlank()) {
+                                Toast.makeText(context, "No server URL configured", Toast.LENGTH_SHORT).show()
+                            } else {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Server URL", currentUrl))
+                                Toast.makeText(context, "Server URL copied", Toast.LENGTH_SHORT).show()
+                            }
                         },
+                        enabled = currentUrl.isNotBlank(),
                         modifier = Modifier.testTag("server_url_copy_button")
                     ) {
                         Text("Copy current")

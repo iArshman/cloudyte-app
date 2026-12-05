@@ -3,6 +3,7 @@ package com.cloudyte.app.api
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.UserManager
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -22,8 +23,10 @@ import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import java.io.File
+import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
+import java.security.GeneralSecurityException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,31 +41,37 @@ object ApiClient {
     private const val SERVER_URL_KEY = "custom_server_url"
     private const val SECURE_PREFS_NAME = "cloudyte_secure_prefs"
     private const val CONFIG_PREFS_NAME = "cloudyte_server_config"
-    const val DEFAULT_API_BASE_URL = "https://drive.arshman.me"
+    private const val UNCONFIGURED_RETROFIT_BASE_URL = "https://localhost.invalid"
 
     @Volatile
-    var API_BASE_URL: String = DEFAULT_API_BASE_URL
+    var API_BASE_URL: String = ""
         private set
 
-    private val _baseUrlFlow = MutableStateFlow(DEFAULT_API_BASE_URL)
+    private val _baseUrlFlow = MutableStateFlow("")
     val baseUrlFlow: StateFlow<String> = _baseUrlFlow.asStateFlow()
+
+    fun isServerConfigured(): Boolean = API_BASE_URL.isNotBlank()
 
     private val _sessionExpiredEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val sessionExpiredEvents: SharedFlow<Unit> = _sessionExpiredEvents.asSharedFlow()
 
     private var lastHttpCache: Cache? = null
 
-    private val knownConfiguredHosts = java.util.concurrent.CopyOnWriteArraySet<String>().apply {
-        add(DEFAULT_API_BASE_URL.toHttpUrl().host.lowercase())
-    }
+    private val knownConfiguredHosts = java.util.concurrent.CopyOnWriteArraySet<String>()
 
     private fun currentApiHost(): String =
-        API_BASE_URL.toHttpUrlOrNull()?.host ?: DEFAULT_API_BASE_URL.toHttpUrl().host
+        API_BASE_URL.toHttpUrlOrNull()?.host.orEmpty()
+
+    private fun effectiveRetrofitBaseUrl(): String =
+        API_BASE_URL.takeIf { it.isNotBlank() }?.let { "$it/" } ?: "$UNCONFIGURED_RETROFIT_BASE_URL/"
 
     private val dynamicBaseUrlInterceptor = Interceptor { chain ->
         val request = chain.request()
-        val targetBase = API_BASE_URL.toHttpUrlOrNull()
         val reqHostLower = request.url.host.lowercase()
+        if (!isServerConfigured() && reqHostLower == "localhost.invalid") {
+            throw IOException("Server URL is not configured. Please enter your server address.")
+        }
+        val targetBase = API_BASE_URL.toHttpUrlOrNull()
         val isOwnApiRequest = reqHostLower in knownConfiguredHosts
         if (targetBase != null && isOwnApiRequest &&
             (request.url.scheme != targetBase.scheme ||
@@ -88,7 +97,26 @@ object ApiClient {
     private var inMemoryToken: String? = null
 
     @Volatile
+    private var appContextRef: Context? = null
+
+    @Volatile
+    private var storageInitialized: Boolean = false
+
+    @Volatile
     private var initDeferred: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    private fun isUserUnlocked(context: Context): Boolean {
+        val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+        return userManager?.isUserUnlocked ?: true
+    }
+
+    private fun ensureStorageInitializedIfUnlocked() {
+        if (storageInitialized) return
+        val ctx = appContextRef ?: return
+        if (isUserUnlocked(ctx)) {
+            init(ctx)
+        }
+    }
 
     private data class CachedMediaLink(
         val url: String,
@@ -100,6 +128,7 @@ object ApiClient {
     private val signedMediaCache = java.util.concurrent.ConcurrentHashMap<String, CachedMediaLink>()
 
     fun saveToken(token: String?, persist: Boolean = true) {
+        ensureStorageInitializedIfUnlocked()
         inMemoryToken = token
         if (token.isNullOrBlank()) {
             signedMediaCache.clear()
@@ -115,17 +144,19 @@ object ApiClient {
     }
 
     fun getToken(): String? {
+        ensureStorageInitializedIfUnlocked()
         return inMemoryToken ?: sharedPreferences?.getString(TOKEN_KEY, null)
     }
 
     suspend fun awaitInitialized() {
         initDeferred?.await()
+        ensureStorageInitializedIfUnlocked()
     }
 
     fun normalizeServerUrl(raw: String): Result<String> {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isEmpty()) {
-            return Result.success(DEFAULT_API_BASE_URL)
+            return Result.success("")
         }
         val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
             trimmed
@@ -142,17 +173,21 @@ object ApiClient {
 
     @Synchronized
     fun setBaseUrl(context: Context, rawUrl: String?): Result<String> {
+        val appContext = context.applicationContext
+        appContextRef = appContext
         val target = if (rawUrl.isNullOrBlank()) {
-            Result.success(DEFAULT_API_BASE_URL)
+            Result.success("")
         } else {
             normalizeServerUrl(rawUrl)
         }
         val normalized = target.getOrElse { return Result.failure(it) }
-        val prefs = context.applicationContext.getSharedPreferences(CONFIG_PREFS_NAME, Context.MODE_PRIVATE)
-        if (normalized == DEFAULT_API_BASE_URL) {
-            prefs.edit().remove(SERVER_URL_KEY).apply()
-        } else {
-            prefs.edit().putString(SERVER_URL_KEY, normalized).apply()
+        if (isUserUnlocked(appContext)) {
+            val prefs = appContext.getSharedPreferences(CONFIG_PREFS_NAME, Context.MODE_PRIVATE)
+            if (normalized.isEmpty()) {
+                prefs.edit().remove(SERVER_URL_KEY).apply()
+            } else {
+                prefs.edit().putString(SERVER_URL_KEY, normalized).apply()
+            }
         }
         if (API_BASE_URL != normalized) {
             normalized.toHttpUrlOrNull()?.host?.lowercase()?.let { knownConfiguredHosts.add(it) }
@@ -173,7 +208,7 @@ object ApiClient {
             evictIdleConnections()
         }
         retrofit = Retrofit.Builder()
-            .baseUrl("$API_BASE_URL/")
+            .baseUrl(effectiveRetrofitBaseUrl())
             .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
@@ -330,7 +365,7 @@ object ApiClient {
 
     @Volatile
     private var retrofit: Retrofit = Retrofit.Builder()
-        .baseUrl("$API_BASE_URL/")
+        .baseUrl(effectiveRetrofitBaseUrl())
         .client(okHttpClient)
         .addConverterFactory(MoshiConverterFactory.create(moshi))
         .build()
@@ -377,6 +412,7 @@ object ApiClient {
         dispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO
     ) {
         val appContext = context.applicationContext
+        appContextRef = appContext
         val deferred = kotlinx.coroutines.CompletableDeferred<Unit>()
         initDeferred = deferred
         kotlinx.coroutines.CoroutineScope(scope.coroutineContext).launch(dispatcher) {
@@ -390,42 +426,63 @@ object ApiClient {
 
     @Synchronized
     fun init(context: Context) {
-        // Remove any legacy plaintext fallback token file so tokens never persist unencrypted on disk
-        runCatching { context.deleteSharedPreferences("cloudyte_secure_fallback") }
+        val appContext = context.applicationContext
+        appContextRef = appContext
 
-        // Restore custom server URL if configured
+        // Never access or reset credential-encrypted storage while the device is in Direct Boot (locked).
+        if (!isUserUnlocked(appContext)) {
+            Log.w("ApiClient", "User storage is locked; deferring ApiClient initialization until unlock")
+            initDeferred?.complete(Unit)
+            return
+        }
+
+        // Remove any legacy plaintext fallback token file so tokens never persist unencrypted on disk
+        runCatching { appContext.deleteSharedPreferences("cloudyte_secure_fallback") }
+
+        // Restore custom server URL if configured; remain empty if not configured
         val savedServerUrl = runCatching {
-            context.applicationContext
+            appContext
                 .getSharedPreferences(CONFIG_PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(SERVER_URL_KEY, null)
                 ?.takeIf { it.isNotBlank() }
         }.getOrNull()
-        val resolvedBaseUrl = savedServerUrl?.let { normalizeServerUrl(it).getOrNull() } ?: DEFAULT_API_BASE_URL
+        val resolvedBaseUrl = savedServerUrl?.let { normalizeServerUrl(it).getOrNull() }.orEmpty()
         resolvedBaseUrl.toHttpUrlOrNull()?.host?.lowercase()?.let { knownConfiguredHosts.add(it) }
         API_BASE_URL = resolvedBaseUrl
         _baseUrlFlow.value = resolvedBaseUrl
 
-        sharedPreferences = try {
-            val secure = openEncryptedPrefs(context)
-            val legacy = context.getSharedPreferences("cloudyte_prefs", Context.MODE_PRIVATE)
-            if (secure.getString(TOKEN_KEY, null).isNullOrBlank()) {
-                legacy.getString(TOKEN_KEY, null)?.let { secure.edit().putString(TOKEN_KEY, it).apply() }
-            }
-            legacy.edit().remove(TOKEN_KEY).apply()
-            secure
-        } catch (e: Exception) {
-            Log.w("ApiClient", "Encrypted token storage corrupted; resetting encrypted preferences", e)
-            runCatching { context.deleteSharedPreferences(SECURE_PREFS_NAME) }
-            try {
-                openEncryptedPrefs(context)
-            } catch (retryErr: Exception) {
-                Log.e("ApiClient", "Encrypted token storage unavailable; holding session token in memory only", retryErr)
+        if (sharedPreferences == null) {
+            sharedPreferences = try {
+                val secure = openEncryptedPrefs(appContext)
+                val legacy = appContext.getSharedPreferences("cloudyte_prefs", Context.MODE_PRIVATE)
+                if (secure.getString(TOKEN_KEY, null).isNullOrBlank()) {
+                    legacy.getString(TOKEN_KEY, null)?.let { secure.edit().putString(TOKEN_KEY, it).apply() }
+                }
+                legacy.edit().remove(TOKEN_KEY).apply()
+                secure
+            } catch (e: GeneralSecurityException) {
+                if (isUserUnlocked(appContext)) {
+                    Log.w("ApiClient", "Encrypted token storage corrupted; resetting encrypted preferences", e)
+                    runCatching { appContext.deleteSharedPreferences(SECURE_PREFS_NAME) }
+                    try {
+                        openEncryptedPrefs(appContext)
+                    } catch (retryErr: Exception) {
+                        Log.e("ApiClient", "Encrypted token storage unavailable; holding session token in memory only", retryErr)
+                        null
+                    }
+                } else {
+                    Log.w("ApiClient", "User locked during encrypted storage open; preserving existing token file", e)
+                    null
+                }
+            } catch (e: Exception) {
+                Log.w("ApiClient", "Unable to open encrypted token storage; preserving existing token file", e)
                 null
             }
         }
         inMemoryToken = inMemoryToken ?: sharedPreferences?.getString(TOKEN_KEY, null)
+        storageInitialized = sharedPreferences != null || isUserUnlocked(appContext)
         if (lastHttpCache == null) {
-            lastHttpCache = Cache(File(context.cacheDir, "http"), 50L * 1024 * 1024)
+            lastHttpCache = Cache(File(appContext.cacheDir, "http"), 50L * 1024 * 1024)
         }
         rebuildRetrofitClient(attachCache = lastHttpCache)
         initDeferred?.complete(Unit)
